@@ -108,7 +108,19 @@ jobs:
           -DOKJ_VOCALSEP_DML=ON
 
     - name: Build
-      run: cmake --build build
+      shell: pwsh
+      run: |
+        cmake --build build 2>&1 | Tee-Object -FilePath build.log
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+          # surface compiler errors as annotations (readable without signing in)
+          $errs = Select-String -Path build.log -Pattern 'error|FAILED' | Select-Object -First 40 | ForEach-Object { $_.Line.Trim() }
+          for ($i = 0; $i -lt $errs.Count; $i += 4) {
+            $chunk = ($errs[$i..([Math]::Min($i+3, $errs.Count-1))] -join ' || ') -replace '%','%25' -replace "`r",'' -replace "`n",' '
+            Write-Output "::error::$chunk"
+          }
+          exit $code
+        }
 
     # ---------------------------------------------------------------- package
     - name: Assemble output folder
