@@ -1,0 +1,32 @@
+name: Export lyric alignment model
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Install
+      run: |
+        pip install torch --index-url https://download.pytorch.org/whl/cpu
+        pip install "transformers<5" onnx onnxruntime onnxscript
+    - name: Export
+      run: |
+        python tools/export_wav2vec2.py
+        ls -la
+        sha256sum wav2vec2-base-960h-int8.onnx wav2vec2-vocab.json
+    - name: Publish release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release delete align-model-v1 --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+        gh release create align-model-v1 wav2vec2-base-960h-int8.onnx wav2vec2-vocab.json \
+          -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+          --title "Lyric alignment model (wav2vec2-base-960h, int8 ONNX)" \
+          --notes "Exported from facebook/wav2vec2-base-960h for OpenKJ Auto-Create New Song word timing."
