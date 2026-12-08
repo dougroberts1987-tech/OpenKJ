@@ -507,7 +507,7 @@ void DlgYouTube::finishSong(const QString &path) {
         song.duration = m_downloading.duration * 1000;
         song.filename = fi.fileName();
         song.path = path;
-        song.searchString = fi.completeBaseName() + " " + artist + " " + title + " YouTube";
+        song.searchString = (fi.completeBaseName() + " " + artist + " " + title + " YouTube").toLower();
         song.plays = 0;
         songId = m_songs.addSong(song);
     }

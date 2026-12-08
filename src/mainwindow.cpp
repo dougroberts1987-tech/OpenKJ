@@ -4489,6 +4489,22 @@ void MainWindow::showYouTubeDialog() {
 }
 
 void MainWindow::openAddSongDialog(int songId) {
+    // Refresh the Song Database view and bring the new song into view
+    {
+        const auto &song = m_karaokeSongsModel.getSong(songId);
+        ui->lineEdit->setText((song.artist + " " + song.title).simplified());
+        search();
+        QTimer::singleShot(700, this, [this, songId]() {
+            for (int row = 0; row < m_karaokeSongsModel.rowCount(QModelIndex()); ++row) {
+                auto idx = m_karaokeSongsModel.index(row, TableModelKaraokeSongs::COL_ID);
+                if (idx.data().toInt() == songId) {
+                    ui->tableViewDB->selectRow(row);
+                    ui->tableViewDB->scrollTo(idx);
+                    break;
+                }
+            }
+        });
+    }
     auto addSongDlg = new DlgAddSong(m_rotModel, m_qModel, songId, m_dlgYouTube ? static_cast<QWidget *>(m_dlgYouTube.data()) : this);
     addSongDlg->setAttribute(Qt::WA_DeleteOnClose);
     connect(addSongDlg, &DlgAddSong::newSingerAdded, [&](auto pos) {
