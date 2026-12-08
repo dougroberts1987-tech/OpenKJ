@@ -418,6 +418,8 @@ set(SOURCE_FILES
         src/youtube/vocalseparator.h
         src/youtube/dlgyoutube.cpp
         src/youtube/dlgyoutube.h
+        src/youtube/karaokebuilder.cpp
+        src/youtube/karaokebuilder.h
         src/mediabackend.cpp
         src/mzarchive.cpp
         src/okjutil.h
@@ -779,12 +781,18 @@ if (ONNXRUNTIME_INCLUDE_DIR AND ONNXRUNTIME_LIB_DIR)
     set_property(TARGET okj-vocalsep PROPERTY CXX_STANDARD 17)
     target_include_directories(okj-vocalsep PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
     target_link_libraries(okj-vocalsep PRIVATE ${ONNXRUNTIME_LIB})
+    add_executable(okj-align src/vocalsep/okj-align.cpp)
+    set_property(TARGET okj-align PROPERTY CXX_STANDARD 17)
+    target_include_directories(okj-align PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+    target_link_libraries(okj-align PRIVATE ${ONNXRUNTIME_LIB})
     if (OKJ_VOCALSEP_DML)
         target_compile_definitions(okj-vocalsep PRIVATE OKJ_USE_DML)
+        target_compile_definitions(okj-align PRIVATE OKJ_USE_DML)
     endif ()
     if (NOT WIN32)
         find_package(Threads REQUIRED)
         target_link_libraries(okj-vocalsep PRIVATE Threads::Threads)
-        set_target_properties(okj-vocalsep PROPERTIES BUILD_RPATH "${ONNXRUNTIME_LIB_DIR}")
+        target_link_libraries(okj-align PRIVATE Threads::Threads)
+        set_target_properties(okj-vocalsep okj-align PROPERTIES BUILD_RPATH "${ONNXRUNTIME_LIB_DIR}")
     endif ()
 endif ()

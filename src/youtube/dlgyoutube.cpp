@@ -26,6 +26,8 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QButtonGroup>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -57,10 +59,19 @@ const char *kVideoFormat =
 
 DlgYouTube::DlgYouTube(TableModelKaraokeSongs &songsModel, VocalSeparator &separator, QWidget *parent)
         : QDialog(parent), m_songs(songsModel), m_separator(separator) {
-    setWindowTitle(tr("Add a song from YouTube"));
+    setWindowTitle(tr("Auto-Create New Song"));
     resize(820, 560);
 
     auto *layout = new QVBoxLayout(this);
+
+    m_modeAuto = new QRadioButton(tr("Make a karaoke video from the song (lyrics added and synced automatically)"), this);
+    m_modeAsIs = new QRadioButton(tr("Use a karaoke video from YouTube as it is"), this);
+    auto *modeGroup = new QButtonGroup(this);
+    modeGroup->addButton(m_modeAuto);
+    modeGroup->addButton(m_modeAsIs);
+    (store().value("autoCreateMode", true).toBool() ? m_modeAuto : m_modeAsIs)->setChecked(true);
+    layout->addWidget(m_modeAuto);
+    layout->addWidget(m_modeAsIs);
 
     auto *searchRow = new QHBoxLayout();
     m_search = new QLineEdit(this);
@@ -148,6 +159,8 @@ DlgYouTube::DlgYouTube(TableModelKaraokeSongs &songsModel, VocalSeparator &separ
     connect(m_btnUpdate, &QPushButton::clicked, this, [this]() { updateYtDlp(false); });
     connect(btnClose, &QPushButton::clicked, this, &QDialog::close);
     connect(m_karaokeOnly, &QCheckBox::toggled, this, [](bool on) { store().setValue("youtubeKaraokeOnly", on); });
+    connect(m_modeAuto, &QRadioButton::toggled, this, &DlgYouTube::modeChanged);
+    modeChanged();
 
     selectionChanged();
 
@@ -238,8 +251,12 @@ void DlgYouTube::search() {
         q.startsWith("www.", Qt::CaseInsensitive) || q.startsWith("youtu", Qt::CaseInsensitive)) {
         args << "-J" << "--no-playlist" << "--skip-download" << q;
     } else {
-        if (m_karaokeOnly->isChecked() && !q.contains("karaoke", Qt::CaseInsensitive))
+        if (autoMode()) {
+            if (!q.contains("audio", Qt::CaseInsensitive) && !q.contains("lyric", Qt::CaseInsensitive))
+                q += " audio";
+        } else if (m_karaokeOnly->isChecked() && !q.contains("karaoke", Qt::CaseInsensitive)) {
             q += " karaoke";
+        }
         args << "-J" << "--flat-playlist" << ("ytsearch20:" + q);
     }
     m_results.clear();
@@ -316,8 +333,10 @@ void DlgYouTube::searchFinished(int exitCode) {
     if (m_results.isEmpty()) {
         m_status->setText(tr("No results. Try different words, or untick \"Karaoke versions\" to find the original song."));
     } else {
-        m_status->setText(tr("Pick a video. Karaoke versions without the singer's voice work best. "
-                             "If you can only find the original song, tick the AI vocal removal box."));
+        m_status->setText(autoMode()
+                ? tr("Pick the original song (\"Official Audio\" uploads work best), check Artist and Title, then click Auto-Create.")
+                : tr("Pick a video. Karaoke versions without the singer's voice work best. "
+                     "If you can only find the original song, tick the AI vocal removal box."));
         m_table->selectRow(0);
     }
 }
@@ -371,8 +390,8 @@ void DlgYouTube::selectionChanged() {
     m_title->setText(title);
     bool karaoke = looksLikeKaraoke(r.title);
     QString missing = VocalSeparator::missingComponents();
-    m_makeAi->setEnabled(missing.isEmpty());
-    m_makeAi->setChecked(missing.isEmpty() && !karaoke);
+    m_makeAi->setEnabled(missing.isEmpty() && !autoMode());
+    m_makeAi->setChecked(missing.isEmpty() && !karaoke && !autoMode());
     if (!missing.isEmpty())
         m_makeAi->setToolTip(tr("AI vocal removal is not installed (%1)").arg(missing));
 }
@@ -408,6 +427,23 @@ void DlgYouTube::download() {
         return;
     }
     m_downloading = m_results.at(row);
+    if (autoMode()) {
+        QString missing = KaraokeBuilder::missingComponents();
+        if (!missing.isEmpty()) {
+            QMessageBox::warning(this, tr("Auto-Create"), tr("Auto-Create is not fully installed: %1").arg(missing));
+            return;
+        }
+        KaraokeBuilder::Request req;
+        req.videoId = m_downloading.id;
+        req.artist = m_artist->text().trimmed();
+        req.title = m_title->text().trimmed();
+        req.duration = m_downloading.duration;
+        emit autoCreateRequested(req);
+        m_status->setText(tr("Creating \"%1\" in the background (usually 2-5 minutes; progress is in the status bar). "
+                             "When it's ready it appears in your song list and asks which singer to add it to.")
+                                  .arg(req.title));
+        return;
+    }
     QString existing = existingFileFor(m_downloading.id);
     if (!existing.isEmpty()) {
         finishSong(existing);
@@ -522,4 +558,19 @@ void DlgYouTube::finishSong(const QString &path) {
     }
     m_status->setText(tr("Added \"%1\" to your song list.%2").arg(title, aiNote));
     emit songReady(songId);
+}
+
+bool DlgYouTube::autoMode() const {
+    return m_modeAuto->isChecked();
+}
+
+void DlgYouTube::modeChanged() {
+    const bool a = autoMode();
+    store().setValue("autoCreateMode", a);
+    m_karaokeOnly->setVisible(!a);
+    m_makeAi->setVisible(!a);
+    m_btnDownload->setText(a ? tr("Auto-Create") : tr("Download and add to singer…"));
+    m_search->setPlaceholderText(a ? tr("Artist and song title (the original song), or paste a YouTube link")
+                                   : tr("Artist and song title, or paste a YouTube link"));
+    selectionChanged();
 }

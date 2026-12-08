@@ -65,6 +65,7 @@
 #include <QPointer>
 #include "src/youtube/vocalseparator.h"
 #include "src/youtube/dlgyoutube.h"
+#include "src/youtube/karaokebuilder.h"
 
 namespace Ui {
     class MainWindow;
@@ -165,6 +166,10 @@ private:
     VocalSeparator m_vocalSeparator{this};
     QComboBox *m_comboVocals{nullptr};
     QLabel m_labelVocalSep;
+    KaraokeBuilder m_karaokeBuilder{this};
+    QLabel m_labelBuilder;
+    int addDownloadedSongToDb(const QString &path, const QString &artist, const QString &title,
+                              const QString &songIdText, int durationMs);
     QPointer<DlgYouTube> m_dlgYouTube;
     QString m_curKarOrigPath;
     QString m_curKarPlayingPath;

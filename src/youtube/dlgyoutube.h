@@ -11,6 +11,7 @@
 
 #include <QDialog>
 #include <QProcess>
+#include "karaokebuilder.h"
 
 class QLineEdit;
 class QCheckBox;
@@ -18,6 +19,7 @@ class QPushButton;
 class QTableWidget;
 class QProgressBar;
 class QLabel;
+class QRadioButton;
 class TableModelKaraokeSongs;
 class VocalSeparator;
 
@@ -32,6 +34,8 @@ public:
 signals:
     // Emitted when a downloaded song has been added to the karaoke DB
     void songReady(int songId);
+    // Emitted when the host chose to auto-create a karaoke video
+    void autoCreateRequested(const KaraokeBuilder::Request &req);
 
 private:
     struct Result {
@@ -44,6 +48,8 @@ private:
     TableModelKaraokeSongs &m_songs;
     VocalSeparator &m_separator;
     QLineEdit *m_search;
+    QRadioButton *m_modeAuto;
+    QRadioButton *m_modeAsIs;
     QCheckBox *m_karaokeOnly;
     QPushButton *m_btnSearch;
     QTableWidget *m_table;
@@ -71,6 +77,8 @@ private:
     void finishSong(const QString &path);
     void updateYtDlp(bool silent);
     void preview();
+    void modeChanged();
+    bool autoMode() const;
     void setBusy(bool busy);
     QString existingFileFor(const QString &videoId) const;
     static bool looksLikeKaraoke(const QString &title);

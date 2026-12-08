@@ -1,8 +1,15 @@
-# OpenKJ 2.0.8 – YouTube + AI vocal removal mod
+# OpenKJ 2.0.8 – Auto-Create New Song mod
 
 This is OpenKJ 2.0.8 with two additions:
 
-1. **Add songs from YouTube.** Press the **YouTube** button beside the library search box (or
+0. **Auto-Create New Song.** Press **Auto-Create New Song** beside the library search box, keep
+   *Make a karaoke video from the song* selected, search for the original song (official audio
+   uploads work best), check Artist/Title and click **Auto-Create**. In the background the audio is
+   downloaded, lyrics are looked up on LRCLIB (lrclib.net), every word is timed against the singer's
+   voice (Meta Omnilingual ASR CTC model) and a 480p karaoke video with word-by-word highlighting is
+   made. When it's ready it's added to the song list and the add-to-singer window opens. If no
+   lyrics are found, the YouTube video is added instead with AI vocal removal.
+1. **Add karaoke videos from YouTube as they are.** Choose *Use a karaoke video from YouTube as it is* in the same window beside the library search box (or
    Karaoke → *Add song from YouTube…*, Ctrl+Y). Search, or paste a YouTube link, pick a video,
    check the Artist/Title, and click **Download and add to singer…**. The video is saved to
    `Music\OpenKJ_YouTube`, added to your song database (Song ID shows "YouTube"), and the normal
@@ -33,6 +40,8 @@ YouTube window (it also checks for updates by itself once a day).
 | okj-vocalsep.exe | AI separation (this repo, `src/vocalsep`) | GPL |
 | onnxruntime.dll, DirectML.dll | neural network runtime | MIT |
 | UVR-MDX-NET-Inst_HQ_3.onnx, UVR_MDXNET_KARA_2.onnx | separation models from Ultimate Vocal Remover | see UVR project |
+| okj-align.exe | word timing (this repo, `src/vocalsep`) | GPL |
+| models/omnilingual-ctc | Meta Omnilingual ASR 300M CTC (int8 ONNX from sherpa-onnx) | Apache-2.0 |
 
 Downloading from YouTube may go against YouTube's terms of service; use it for your own
 home karaoke.

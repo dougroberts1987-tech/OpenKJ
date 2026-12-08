@@ -4421,15 +4421,17 @@ void MainWindow::setupYouTubeAndVocals() {
     ui->actionSongbook_Generator->setVisible(false);
 
     // Karaoke menu entry + button beside the library search box
-    auto *actYouTube = new QAction(tr("Add song from YouTube…"), this);
+    auto *actYouTube = new QAction(tr("Auto-Create New Song…"), this);
     actYouTube->setShortcut(QKeySequence("Ctrl+Y"));
     ui->menuKaraoke->insertAction(ui->menuKaraoke->actions().value(0), actYouTube);
     connect(actYouTube, &QAction::triggered, this, &MainWindow::showYouTubeDialog);
 
-    auto *btnYouTube = new QPushButton(tr("YouTube"), this);
+    auto *btnYouTube = new QPushButton(tr("Auto-Create New Song"), this);
     btnYouTube->setFocusPolicy(Qt::NoFocus);
-    btnYouTube->setToolTip(tr("Song not in your library? Find it on YouTube (Ctrl+Y)"));
+    btnYouTube->setToolTip(tr("Song not in your library? Make a karaoke version of it from YouTube (Ctrl+Y)"));
     ui->horizontalLayout_9->insertWidget(ui->horizontalLayout_9->indexOf(ui->pushButton) + 1, btnYouTube);
+    ui->lineEdit->setMinimumWidth(150);
+    ui->horizontalLayout_9->setStretchFactor(ui->lineEdit, 1);
     connect(btnYouTube, &QPushButton::clicked, this, &MainWindow::showYouTubeDialog);
 
     // Vocals selector beside the Key / Tempo controls
@@ -4460,7 +4462,31 @@ void MainWindow::setupYouTubeAndVocals() {
     connect(m_comboVocals, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::vocalModeChanged);
 
     // Status of background AI processing
+    ui->statusBar->addPermanentWidget(&m_labelBuilder);
     ui->statusBar->addPermanentWidget(&m_labelVocalSep);
+    connect(&m_karaokeBuilder, &KaraokeBuilder::statusChanged, &m_labelBuilder, &QLabel::setText);
+    connect(&m_karaokeBuilder, &KaraokeBuilder::notice, this, [this](const QString &text) {
+        ui->statusBar->showMessage(text, 30000);
+    });
+    connect(&m_karaokeBuilder, &KaraokeBuilder::jobFailed, this, [this](const QString &name, const QString &error) {
+        m_logger->error("{} Auto-Create failed for {}: {}", m_loggingPrefix, name.toStdString(), error.toStdString());
+        QMessageBox::warning(this, tr("Auto-Create New Song"),
+                             tr("Could not create \"%1\".\n\n%2").arg(name, error.section('\n', 0, 2)));
+    });
+    connect(&m_karaokeBuilder, &KaraokeBuilder::songReady, this,
+            [this](const QString &path, const QString &artist, const QString &title, const QString &songIdText,
+                   int durationMs, bool lyricsVideo) {
+                int songId = addDownloadedSongToDb(path, artist, title, songIdText, durationMs);
+                if (songId < 0) {
+                    ui->statusBar->showMessage(tr("Could not add %1 to the song database").arg(path), 30000);
+                    return;
+                }
+                // lyric videos already have "No vocals"; this adds "No lead" (or both for plain videos)
+                m_vocalSeparator.enqueue(path, artist.isEmpty() ? title : artist + " - " + title);
+                ui->statusBar->showMessage(lyricsVideo ? tr("Auto-Created \"%1\" is ready").arg(title)
+                                                       : tr("Added \"%1\" from YouTube").arg(title), 15000);
+                openAddSongDialog(songId);
+            });
     connect(&m_vocalSeparator, &VocalSeparator::statusChanged, this, [this](const QString &text) {
         m_labelVocalSep.setText(text);
         updateVocalComboAvailability();
@@ -4487,6 +4513,7 @@ void MainWindow::showYouTubeDialog() {
         m_dlgYouTube = new DlgYouTube(m_karaokeSongsModel, m_vocalSeparator, this);
         m_dlgYouTube->setAttribute(Qt::WA_DeleteOnClose, false);
         connect(m_dlgYouTube, &DlgYouTube::songReady, this, &MainWindow::openAddSongDialog);
+        connect(m_dlgYouTube, &DlgYouTube::autoCreateRequested, &m_karaokeBuilder, &KaraokeBuilder::enqueue);
     }
     m_dlgYouTube->setSearchText(ui->lineEdit->text().trimmed());
     m_dlgYouTube->show();
@@ -4513,6 +4540,11 @@ void MainWindow::openAddSongDialog(int songId) {
     }
     auto addSongDlg = new DlgAddSong(m_rotModel, m_qModel, songId, m_dlgYouTube ? static_cast<QWidget *>(m_dlgYouTube.data()) : this);
     addSongDlg->setAttribute(Qt::WA_DeleteOnClose);
+    {
+        const auto &song = m_karaokeSongsModel.getSong(songId);
+        addSongDlg->setWindowTitle(tr("Add \"%1\" to a singer")
+                                           .arg(song.artist.isEmpty() ? song.title : song.artist + " - " + song.title));
+    }
     connect(addSongDlg, &DlgAddSong::newSingerAdded, [&](auto pos) {
         ui->tableViewRotation->selectRow(pos);
     });
@@ -4599,4 +4631,26 @@ void MainWindow::vocalModeChanged(int index) {
                                 });
     m_mediaBackendKar.setMedia(tmpFile);
     m_mediaBackendKar.play();
+}
+
+int MainWindow::addDownloadedSongToDb(const QString &path, const QString &artist, const QString &title,
+                                      const QString &songIdText, int durationMs) {
+    int songId = m_karaokeSongsModel.getIdForPath(path);
+    if (songId >= 0)
+        return songId;
+    QFileInfo fi(path);
+    KaraokeSong song;
+    song.id = -1;
+    song.artist = artist;
+    song.artistL = artist.toLower();
+    song.title = title;
+    song.titleL = title.toLower();
+    song.songid = songIdText;
+    song.songidL = songIdText.toLower();
+    song.duration = durationMs;
+    song.filename = fi.fileName();
+    song.path = path;
+    song.searchString = (fi.completeBaseName() + " " + artist + " " + title + " " + songIdText).toLower();
+    song.plays = 0;
+    return m_karaokeSongsModel.addSong(song);
 }

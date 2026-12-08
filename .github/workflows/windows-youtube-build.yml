@@ -79,6 +79,12 @@ jobs:
           "UVR-MDX-NET-Inst_HQ_3.onnx" = "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc";
           "UVR_MDXNET_KARA_2.onnx"     = "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4"
         }
+        # Lyrics timing model (Meta Omnilingual ASR 300M CTC, Apache-2.0, ONNX by sherpa-onnx)
+        $an = "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12"
+        curl.exe -sSfL -o align.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$an.tar.bz2"
+        tar -xjf align.tar.bz2
+        New-Item -ItemType Directory -Force addon/models/omnilingual-ctc | Out-Null
+        Copy-Item "$an/model.int8.onnx", "$an/tokens.txt", "$an/LICENSE" addon/models/omnilingual-ctc/
         foreach ($k in $expected.Keys) {
           $h = (Get-FileHash "addon/models/$k" -Algorithm SHA256).Hash.ToLower()
           if ($h -ne $expected[$k]) { throw "Checksum mismatch for $k" }
@@ -157,8 +163,10 @@ jobs:
         # YouTube + AI vocal removal add-on
         New-Item -ItemType Directory -Force output/tools, output/models | Out-Null
         Copy-Item addon/tools/* output/tools/
-        Copy-Item addon/models/* output/models/
+        Copy-Item addon/models/*.onnx output/models/
+        Copy-Item -Recurse addon/models/omnilingual-ctc output/models/
         Copy-Item build/okj-vocalsep.exe output/tools/
+        Copy-Item build/okj-align.exe output/tools/
         Copy-Item ort/runtimes/win-x64/native/onnxruntime.dll output/tools/
         Copy-Item dml/bin/x64-win/DirectML.dll output/tools/
         Get-ChildItem output/tools, output/models
@@ -173,6 +181,11 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw "okj-vocalsep failed" }
         if ((Get-Item out.f32).Length -ne (Get-Item test.f32).Length) { throw "output length mismatch" }
         output/tools/okj-vocalsep.exe --model output/models/UVR_MDXNET_KARA_2.onnx --nfft 5120 --dimf 2048 --in test.f32 --out out2.f32
+        "L`t-1`nW`thello`nW`tworld" | Set-Content -Encoding utf8 lyr.txt
+        output/tools/ffmpeg.exe -hide_banner -loglevel error -y -f lavfi -i "anoisesrc=d=6:c=pink:r=16000" -ac 1 -f f32le v16.f32
+        output/tools/okj-align.exe --cpu --model output/models/omnilingual-ctc/model.int8.onnx --tokens output/models/omnilingual-ctc/tokens.txt --audio v16.f32 --lyrics lyr.txt --out w.txt
+        if ($LASTEXITCODE -ne 0) { Write-Output "::error::okj-align failed"; exit 1 }
+        Get-Content w.txt
         output/tools/yt-dlp.exe --version
         output/tools/deno.exe --version
 
