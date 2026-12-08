@@ -130,7 +130,13 @@ jobs:
         New-Item -ItemType Directory -Force output | Out-Null
         Get-ChildItem build -Filter *.exe | ForEach-Object { Write-Output "built: $($_.Name)" }
         Copy-Item build/openkj.exe output/OpenKJ.exe
-        windeployqt --release --compiler-runtime output/OpenKJ.exe
+        $wdq = $null
+        foreach ($d in @($env:QT_ROOT_DIR, $env:Qt5_DIR, $env:Qt5_Dir, "$env:RUNNER_WORKSPACE/Qt")) {
+          if ($d -and -not $wdq) { $wdq = Get-ChildItem $d -Recurse -Filter windeployqt.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }
+        }
+        if (-not $wdq) { $wdq = Get-ChildItem D:\a, C:\ -Recurse -Filter windeployqt.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }
+        Write-Output "windeployqt: $($wdq.FullName)"
+        & $wdq.FullName --release --compiler-runtime output/OpenKJ.exe
         if ($LASTEXITCODE -ne 0) { Write-Output "::error::windeployqt exit $LASTEXITCODE"; exit 1 }
         Copy-Item -Recurse -Force gstreamer-dist/1.0/mingw_x86_64/* output/
         Copy-Item -Force gstreamer-dist/1.0/mingw_x86_64/bin/*.dll output/
