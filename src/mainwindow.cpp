@@ -43,6 +43,7 @@
 #include <taglib.h>
 #include <miniz/miniz.h>
 #include "okjtypes.h"
+#include "src/youtube/okjtools.h"
 
 #ifdef _MSC_VER
 #define NOMINMAX
@@ -679,6 +680,7 @@ MainWindow::MainWindow(QWidget *parent) :
     m_logger->info("{} Adding singer count to status bar", m_loggingPrefix);
     ui->statusBar->addWidget(&m_labelSingerCount);
     ui->statusBar->addWidget(&m_labelRotationDuration);
+    setupYouTubeAndVocals();
     m_tableModelPlaylists = std::make_unique<QSqlTableModel>(this, m_database);
     m_tableModelPlaylists->setTable("bmplaylists");
     m_tableModelPlaylists->sort(2, Qt::AscendingOrder);
@@ -1281,6 +1283,8 @@ void MainWindow::play(const QString &karaokeFilePath, const bool &k2k) {
                 m_rotModel.singerMove(0, static_cast<int>(m_rotModel.singerCount() - 1));
             ui->spinBoxTempo->setValue(100);
         }
+        m_curKarOrigPath.clear();
+        m_curKarPlayingPath.clear();
         if (karaokeFilePath.endsWith(".zip", Qt::CaseInsensitive)) {
             MzArchive archive(karaokeFilePath);
             if ((archive.checkCDG()) && (archive.checkAudio())) {
@@ -1355,8 +1359,11 @@ void MainWindow::play(const QString &karaokeFilePath, const bool &k2k) {
         } else {
             // Close CDG if open to avoid double video playback
             m_logger->info("{} Playing non-CDG video file: {}", m_loggingPrefix, karaokeFilePath.toStdString());
-            QString tmpFileName = m_mediaTempDir->path() + QDir::separator() + "tmpvid." + karaokeFilePath.right(4);
-            QFile::copy(karaokeFilePath, tmpFileName);
+            m_curKarOrigPath = karaokeFilePath;
+            QString sourceFile = resolveVocalVariant(karaokeFilePath);
+            m_curKarPlayingPath = sourceFile;
+            QString tmpFileName = m_mediaTempDir->path() + QDir::separator() + "tmpvid." + QFileInfo(sourceFile).suffix();
+            QFile::copy(sourceFile, tmpFileName);
             m_logger->info("{} Playing temporary copy to avoid bad filename stuff w/ gstreamer: {}", m_loggingPrefix,
                            tmpFileName.toStdString());
             m_mediaBackendKar.setMedia(tmpFileName);
@@ -2165,6 +2172,27 @@ void MainWindow::tableViewDBContextMenuRequested(const QPoint &pos) {
         contextMenu.addSeparator();
         contextMenu.addAction("Edit", this, &MainWindow::editSong);
         contextMenu.addAction("Mark bad", this, &MainWindow::markSongBad);
+        if (VocalSeparator::canProcess(m_dbRtClickFile)) {
+            contextMenu.addSeparator();
+            QString path = m_dbRtClickFile;
+            QString name = index.sibling(index.row(), TableModelKaraokeSongs::COL_ARTIST).data().toString() + " - " +
+                           index.sibling(index.row(), TableModelKaraokeSongs::COL_TITLE).data().toString();
+            bool done = VocalSeparator::hasVariant(path, VocalSeparator::NoVocals) &&
+                        VocalSeparator::hasVariant(path, VocalSeparator::NoLead);
+            auto *act = contextMenu.addAction(done ? "AI vocal removal: already done"
+                                                   : (m_vocalSeparator.isPending(path) ? "AI vocal removal: in progress"
+                                                                                       : "Make AI vocal-removed versions"),
+                                              [this, path, name]() {
+                                                  QString missing = VocalSeparator::missingComponents();
+                                                  if (!missing.isEmpty()) {
+                                                      QMessageBox::warning(this, "AI vocal removal",
+                                                                           "AI vocal removal is not installed: " + missing);
+                                                      return;
+                                                  }
+                                                  m_vocalSeparator.enqueue(path, name);
+                                              });
+            act->setEnabled(!done && !m_vocalSeparator.isPending(path));
+        }
         contextMenu.exec(QCursor::pos());
     }
 }
@@ -4380,3 +4408,173 @@ void MainWindow::showAddSingerDialog() {
 
 
 
+
+// ---------------------------------------------------------------------------
+// YouTube + AI vocal removal add-on
+// ---------------------------------------------------------------------------
+
+void MainWindow::setupYouTubeAndVocals() {
+    // Karaoke menu entry + button beside the library search box
+    auto *actYouTube = new QAction(tr("Add song from YouTube…"), this);
+    actYouTube->setShortcut(QKeySequence("Ctrl+Y"));
+    ui->menuKaraoke->insertAction(ui->menuKaraoke->actions().value(0), actYouTube);
+    connect(actYouTube, &QAction::triggered, this, &MainWindow::showYouTubeDialog);
+
+    auto *btnYouTube = new QPushButton(tr("YouTube"), this);
+    btnYouTube->setFocusPolicy(Qt::NoFocus);
+    btnYouTube->setToolTip(tr("Song not in your library? Find it on YouTube (Ctrl+Y)"));
+    ui->horizontalLayout_9->addWidget(btnYouTube);
+    connect(btnYouTube, &QPushButton::clicked, this, &MainWindow::showYouTubeDialog);
+
+    // Vocals selector beside the Key / Tempo controls
+    auto *vocalsLayout = new QVBoxLayout();
+    vocalsLayout->setSpacing(2);
+    auto *lblVocals = new QLabel(tr("Vocals"), this);
+    lblVocals->setAlignment(Qt::AlignBottom | Qt::AlignHCenter);
+    m_comboVocals = new QComboBox(this);
+    m_comboVocals->setFocusPolicy(Qt::NoFocus);
+    m_comboVocals->addItem(tr("Original"));
+    m_comboVocals->addItem(tr("No vocals"));
+    m_comboVocals->addItem(tr("No lead"));
+    m_comboVocals->setMinimumWidth(m_comboVocals->fontMetrics().horizontalAdvance(tr("No vocals")) + 40);
+    m_comboVocals->setToolTip(
+            tr("Original: play the video as it is.\n"
+               "No vocals (AI): all singing removed.\n"
+               "No lead vocal (AI): main singer removed, backing vocals kept.\n\n"
+               "AI versions exist for songs added from YouTube with AI vocal removal ticked,\n"
+               "or any video song you right-click in the library and choose \"Make AI vocal-removed versions\".\n"
+               "You can switch while the song is playing."));
+    vocalsLayout->addWidget(lblVocals);
+    vocalsLayout->addWidget(m_comboVocals);
+    ui->horizontalLayout_27->addLayout(vocalsLayout);
+    {
+        QSettings &s = OkjTools::settings();
+        m_comboVocals->setCurrentIndex(std::clamp(s.value("vocalMode", 0).toInt(), 0, 2));
+    }
+    connect(m_comboVocals, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::vocalModeChanged);
+
+    // Status of background AI processing
+    ui->statusBar->addPermanentWidget(&m_labelVocalSep);
+    connect(&m_vocalSeparator, &VocalSeparator::statusChanged, this, [this](const QString &text) {
+        m_labelVocalSep.setText(text);
+        updateVocalComboAvailability();
+    });
+    connect(&m_vocalSeparator, &VocalSeparator::variantReady, this, [this](const QString &path, int mode) {
+        ui->statusBar->showMessage(tr("AI \"%1\" version is ready: %2")
+                                           .arg(VocalSeparator::modeName(static_cast<VocalSeparator::Mode>(mode)),
+                                                QFileInfo(path).completeBaseName()), 10000);
+        updateVocalComboAvailability();
+        // If this song is playing and the host already picked this version, switch to it now
+        if (path == m_curKarOrigPath && m_comboVocals->currentIndex() == mode)
+            vocalModeChanged(mode);
+    });
+    connect(&m_vocalSeparator, &VocalSeparator::jobFailed, this, [this](const QString &path, const QString &error) {
+        m_logger->error("{} AI vocal removal failed for {}: {}", m_loggingPrefix, path.toStdString(),
+                        error.toStdString());
+        ui->statusBar->showMessage(tr("AI vocal removal failed for %1: %2")
+                                           .arg(QFileInfo(path).completeBaseName(), error.section('\n', 0, 0)), 30000);
+    });
+}
+
+void MainWindow::showYouTubeDialog() {
+    if (!m_dlgYouTube) {
+        m_dlgYouTube = new DlgYouTube(m_karaokeSongsModel, m_vocalSeparator, this);
+        m_dlgYouTube->setAttribute(Qt::WA_DeleteOnClose, false);
+        connect(m_dlgYouTube, &DlgYouTube::songReady, this, &MainWindow::openAddSongDialog);
+    }
+    m_dlgYouTube->setSearchText(ui->lineEdit->text().trimmed());
+    m_dlgYouTube->show();
+    m_dlgYouTube->raise();
+    m_dlgYouTube->activateWindow();
+}
+
+void MainWindow::openAddSongDialog(int songId) {
+    auto addSongDlg = new DlgAddSong(m_rotModel, m_qModel, songId, m_dlgYouTube ? static_cast<QWidget *>(m_dlgYouTube.data()) : this);
+    addSongDlg->setAttribute(Qt::WA_DeleteOnClose);
+    connect(addSongDlg, &DlgAddSong::newSingerAdded, [&](auto pos) {
+        ui->tableViewRotation->selectRow(pos);
+    });
+    addSongDlg->setModal(true);
+    addSongDlg->show();
+    updateRotationDuration();
+}
+
+QString MainWindow::resolveVocalVariant(const QString &originalPath) {
+    auto mode = static_cast<VocalSeparator::Mode>(m_comboVocals ? m_comboVocals->currentIndex() : 0);
+    updateVocalComboAvailability();
+    if (mode == VocalSeparator::Original || !VocalSeparator::canProcess(originalPath))
+        return originalPath;
+    if (VocalSeparator::hasVariant(originalPath, mode))
+        return VocalSeparator::variantPath(originalPath, mode);
+    ui->statusBar->showMessage(
+            tr("No AI \"%1\" version of this song yet, playing the original. Right-click the song in the library to make one.")
+                    .arg(VocalSeparator::modeName(mode)), 10000);
+    return originalPath;
+}
+
+void MainWindow::updateVocalComboAvailability() {
+    if (!m_comboVocals)
+        return;
+    const QString &path = m_curKarOrigPath;
+    for (int i = 1; i <= 2; ++i) {
+        auto mode = static_cast<VocalSeparator::Mode>(i);
+        QString tip = (i == 1) ? tr("AI: all singing removed") : tr("AI: main singer removed, backing vocals kept");
+        bool available = true;
+        if (!path.isEmpty()) {
+            if (!VocalSeparator::canProcess(path)) {
+                available = false;
+                tip += tr("\nNot available for this type of song file");
+            } else if (!VocalSeparator::hasVariant(path, mode)) {
+                available = false;
+                tip += m_vocalSeparator.isPending(path) ? tr("\nStill being made for this song…")
+                                                        : tr("\nNot made for this song yet (right-click it in the library)");
+            }
+        }
+        m_comboVocals->setItemData(i, available ? QVariant() : QVariant(QBrush(Qt::gray)), Qt::ForegroundRole);
+        m_comboVocals->setItemData(i, tip, Qt::ToolTipRole);
+    }
+}
+
+void MainWindow::vocalModeChanged(int index) {
+    {
+        QSettings &s = OkjTools::settings();
+        s.setValue("vocalMode", index);
+    }
+    auto state = m_mediaBackendKar.state();
+    if (m_curKarOrigPath.isEmpty() ||
+        (state != MediaBackend::PlayingState && state != MediaBackend::PausedState)) {
+        updateVocalComboAvailability();
+        return;
+    }
+    const QString target = resolveVocalVariant(m_curKarOrigPath);
+    if (target == m_curKarPlayingPath)
+        return;
+
+    // Switch the playing file, keeping the position
+    const qint64 pos = m_mediaBackendKar.position();
+    const bool wasPaused = (state == MediaBackend::PausedState);
+    static int switchCounter = 0;
+    QString tmpFile = m_mediaTempDir->path() + QDir::separator() +
+                      QString("tmpvid-%1.%2").arg(++switchCounter).arg(QFileInfo(target).suffix());
+    if (!QFile::copy(target, tmpFile)) {
+        ui->statusBar->showMessage(tr("Could not switch vocals: failed to read %1").arg(target), 10000);
+        return;
+    }
+    m_logger->info("{} Switching vocals mode to {} at {}ms using {}", m_loggingPrefix, index, pos,
+                   target.toStdString());
+    m_curKarPlayingPath = target;
+    disconnect(m_vocalSwitchConn);
+    m_vocalSwitchConn = connect(&m_mediaBackendKar, &MediaBackend::stateChanged, this,
+                                [this, pos, wasPaused](const MediaBackend::State &st) {
+                                    if (st != MediaBackend::PlayingState)
+                                        return;
+                                    disconnect(m_vocalSwitchConn);
+                                    QTimer::singleShot(100, this, [this, pos, wasPaused]() {
+                                        m_mediaBackendKar.setPosition(pos);
+                                        if (wasPaused)
+                                            m_mediaBackendKar.pause();
+                                    });
+                                });
+    m_mediaBackendKar.setMedia(tmpFile);
+    m_mediaBackendKar.play();
+}

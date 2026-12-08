@@ -54,4 +54,4 @@ CMakeSettings.json
 .vs
 
 # CLion
-.idea
+.ideabuild/

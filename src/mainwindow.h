@@ -61,6 +61,10 @@
 #include "src/models/tablemodelqueuesongs.h"
 #include <spdlog/async_logger.h>
 #include <memory>
+#include <QComboBox>
+#include <QPointer>
+#include "src/youtube/vocalseparator.h"
+#include "src/youtube/dlgyoutube.h"
 
 namespace Ui {
     class MainWindow;
@@ -157,6 +161,20 @@ private:
     std::unique_ptr<UpdateChecker> m_updateChecker;
     OKJSongbookAPI m_songbookApi;
     QWidget *m_historyTabWidget;
+    // YouTube + AI vocal removal add-on
+    VocalSeparator m_vocalSeparator{this};
+    QComboBox *m_comboVocals{nullptr};
+    QLabel m_labelVocalSep;
+    QPointer<DlgYouTube> m_dlgYouTube;
+    QString m_curKarOrigPath;
+    QString m_curKarPlayingPath;
+    QMetaObject::Connection m_vocalSwitchConn;
+    void setupYouTubeAndVocals();
+    void showYouTubeDialog();
+    QString resolveVocalVariant(const QString &originalPath);
+    void vocalModeChanged(int index);
+    void updateVocalComboAvailability();
+    void openAddSongDialog(int songId);
 
     void updateIcons();
     void setupShortcuts();

@@ -109,15 +109,20 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
     endif ()
 endif ()
 
+if (MSVC)
+    # Sources are UTF-8 (needed for the YouTube add-on strings)
+    add_compile_options(/utf-8)
+endif ()
+
 if (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
     set(STATIC_TAGLIB True)
     set(WINDOWS_ICON_RC "src/appicon.rc")
     if (CMAKE_SIZEOF_VOID_P EQUAL 4)
-        set(GST_BASE_PATH "C:/gstreamer/1.0/mingw_x86")
-        set(GST_BASE_PATH_NATIVE "C:\\gstreamer\\1.0\\mingw_x86")
+        set(GST_BASE_PATH "C:/Program Files/gstreamer/1.0/mingw_x86")
+        set(GST_BASE_PATH_NATIVE "C:\\Program Files\\gstreamer\\1.0\\mingw_x86")
     elseif (CMAKE_SIZEOF_VOID_P EQUAL 8)
-        set(GST_BASE_PATH "C:/gstreamer/1.0/mingw_x86_64")
-        set(GST_BASE_PATH_NATIVE "C:\\gstreamer\\1.0\\mingw_x86_64")
+        set(GST_BASE_PATH "C:/Program Files/gstreamer/1.0/mingw_x86_64")
+        set(GST_BASE_PATH_NATIVE "C:\\Program Files\\gstreamer\\1.0\\mingw_x86_64")
     endif ()
     message("Using GST_BASE_PATH: ${GST_BASE_PATH}")
     message("Using GST_BASE_PATH_NATIVE: ${GST_BASE_PATH_NATIVE}")
@@ -407,6 +412,12 @@ set(SOURCE_FILES
         src/miniz/miniz.c
         src/main.cpp
         src/dlgaddsong.cpp
+        src/youtube/okjtools.cpp
+        src/youtube/okjtools.h
+        src/youtube/vocalseparator.cpp
+        src/youtube/vocalseparator.h
+        src/youtube/dlgyoutube.cpp
+        src/youtube/dlgyoutube.h
         src/mediabackend.cpp
         src/mzarchive.cpp
         src/okjutil.h
@@ -754,3 +765,26 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
 endif ()
 
 
+
+# ---------------------------------------------------------------------------
+# okj-vocalsep: AI vocal separation helper (ONNX Runtime, optional DirectML)
+# Configure with -DONNXRUNTIME_INCLUDE_DIR=... -DONNXRUNTIME_LIB_DIR=...
+# ---------------------------------------------------------------------------
+set(ONNXRUNTIME_INCLUDE_DIR "" CACHE PATH "ONNX Runtime headers")
+set(ONNXRUNTIME_LIB_DIR "" CACHE PATH "ONNX Runtime import library dir")
+option(OKJ_VOCALSEP_DML "Build okj-vocalsep with DirectML GPU support" OFF)
+if (ONNXRUNTIME_INCLUDE_DIR AND ONNXRUNTIME_LIB_DIR)
+    find_library(ONNXRUNTIME_LIB onnxruntime PATHS ${ONNXRUNTIME_LIB_DIR} NO_DEFAULT_PATH REQUIRED)
+    add_executable(okj-vocalsep src/vocalsep/okj-vocalsep.cpp)
+    set_property(TARGET okj-vocalsep PROPERTY CXX_STANDARD 17)
+    target_include_directories(okj-vocalsep PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+    target_link_libraries(okj-vocalsep PRIVATE ${ONNXRUNTIME_LIB})
+    if (OKJ_VOCALSEP_DML)
+        target_compile_definitions(okj-vocalsep PRIVATE OKJ_USE_DML)
+    endif ()
+    if (NOT WIN32)
+        find_package(Threads REQUIRED)
+        target_link_libraries(okj-vocalsep PRIVATE Threads::Threads)
+        set_target_properties(okj-vocalsep PROPERTIES BUILD_RPATH "${ONNXRUNTIME_LIB_DIR}")
+    endif ()
+endif ()
