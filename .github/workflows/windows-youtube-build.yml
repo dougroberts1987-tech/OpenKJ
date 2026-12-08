@@ -1,0 +1,161 @@
+name: Build Windows installer (YouTube + AI vocal removal)
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ORT_VERSION: '1.20.1'
+  DML_VERSION: '1.15.2'
+  GST_VERSION: '1.27.1'
+
+jobs:
+  build:
+    name: Windows x64 installer
+    runs-on: windows-2025
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - uses: seanmiddleditch/gha-setup-ninja@master
+
+    # ---------------------------------------------------------------- deps
+    - name: Download GStreamer
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force downloads | Out-Null
+        curl.exe -sSfL -o downloads/gstreamer.msi "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GST_VERSION/mingw/gstreamer-1.0-mingw-x86_64-$env:GST_VERSION.msi"
+        curl.exe -sSfL -o downloads/gstreamer-devel.msi "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GST_VERSION/mingw/gstreamer-1.0-devel-mingw-x86_64-$env:GST_VERSION.msi"
+
+    - name: Install GStreamer
+      shell: pwsh
+      run: |
+        Start-Process -Wait msiexec -ArgumentList "/q /i $PWD\downloads\gstreamer.msi ADDLOCAL=ALL"
+        Start-Process -Wait msiexec -ArgumentList "/q /i $PWD\downloads\gstreamer-devel.msi ADDLOCAL=ALL"
+
+    - name: Make dist copy of gstreamer
+      shell: bash
+      run: cp -R "c:/Program Files/gstreamer" ./gstreamer-dist
+
+    - name: Download OpenKJ installer extras
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force extras | Out-Null
+        $base = "https://storage.googleapis.com/okj-installer-deps"
+        foreach ($f in @("unzip.exe","ssl-x86_64-1.1.1.zip","Roboto-Bold.ttf","Roboto-Medium.ttf","Roboto-Regular.ttf","SourceCodePro-Medium.ttf")) {
+          curl.exe -sSfL -o "extras/$f" "$base/$f"
+        }
+
+    - name: Download ONNX Runtime (DirectML) and DirectML
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force ort, dml | Out-Null
+        curl.exe -sSfL -o ort.zip "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/$env:ORT_VERSION/microsoft.ml.onnxruntime.directml.$env:ORT_VERSION.nupkg"
+        curl.exe -sSfL -o dml.zip "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/$env:DML_VERSION/microsoft.ai.directml.$env:DML_VERSION.nupkg"
+        Expand-Archive ort.zip -DestinationPath ort
+        Expand-Archive dml.zip -DestinationPath dml
+        Get-ChildItem ort/runtimes/win-x64/native, dml/bin/x64-win
+
+    - name: Download yt-dlp, deno, ffmpeg and AI models
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force addon/tools, addon/models | Out-Null
+        curl.exe -sSfL -o addon/tools/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+        curl.exe -sSfL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+        Expand-Archive deno.zip -DestinationPath addon/tools
+        curl.exe -sSfL -o ffmpeg.zip "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+        Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
+        Copy-Item (Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName addon/tools/
+        $models = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models"
+        curl.exe -sSfL -o addon/models/UVR-MDX-NET-Inst_HQ_3.onnx "$models/UVR-MDX-NET-Inst_HQ_3.onnx"
+        curl.exe -sSfL -o addon/models/UVR_MDXNET_KARA_2.onnx "$models/UVR_MDXNET_KARA_2.onnx"
+        $expected = @{
+          "UVR-MDX-NET-Inst_HQ_3.onnx" = "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc";
+          "UVR_MDXNET_KARA_2.onnx"     = "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4"
+        }
+        foreach ($k in $expected.Keys) {
+          $h = (Get-FileHash "addon/models/$k" -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $expected[$k]) { throw "Checksum mismatch for $k" }
+        }
+        Get-ChildItem addon -Recurse
+
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '5.15.2'
+        arch: win64_msvc2019_64
+        modules: 'qtnetworkauth'
+        archives: 'qtbase qtsvg'
+
+    - name: Set up Visual Studio shell
+      uses: egor-tensin/vs-shell@v2
+      with:
+        arch: x64
+
+    # ---------------------------------------------------------------- build
+    - name: Configure
+      shell: cmd
+      run: |
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+          -DONNXRUNTIME_INCLUDE_DIR="%CD%/ort/build/native/include;%CD%/dml/include" ^
+          -DONNXRUNTIME_LIB_DIR="%CD%/ort/runtimes/win-x64/native" ^
+          -DOKJ_VOCALSEP_DML=ON
+
+    - name: Build
+      run: cmake --build build
+
+    # ---------------------------------------------------------------- package
+    - name: Assemble output folder
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force output | Out-Null
+        Copy-Item build/openkj.exe output/OpenKJ.exe
+        windeployqt --release --compiler-runtime output/OpenKJ.exe
+        Copy-Item -Recurse -Force gstreamer-dist/1.0/mingw_x86_64/* output/
+        Copy-Item -Force gstreamer-dist/1.0/mingw_x86_64/bin/*.dll output/
+        Copy-Item LICENSE output/LICENSE.txt
+        Copy-Item extras/unzip.exe, extras/*.ttf output/
+        7z e -y extras/ssl-x86_64-1.1.1.zip -ooutput
+        # YouTube + AI vocal removal add-on
+        New-Item -ItemType Directory -Force output/tools, output/models | Out-Null
+        Copy-Item addon/tools/* output/tools/
+        Copy-Item addon/models/* output/models/
+        Copy-Item build/okj-vocalsep.exe output/tools/
+        Copy-Item ort/runtimes/win-x64/native/onnxruntime.dll output/tools/
+        Copy-Item dml/bin/x64-win/DirectML.dll output/tools/
+        Get-ChildItem output/tools, output/models
+
+    - name: Smoke test AI vocal separator
+      shell: pwsh
+      run: |
+        # 3 seconds of stereo noise through the CPU path; proves the exe, onnxruntime and model load
+        output/tools/ffmpeg.exe -hide_banner -loglevel error -y -f lavfi -i "anoisesrc=d=8:c=pink:r=44100" -ac 2 -f f32le test.f32
+        output/tools/okj-vocalsep.exe --cpu --model output/models/UVR_MDXNET_KARA_2.onnx --nfft 5120 --dimf 2048 --in test.f32 --out out.f32
+        if ($LASTEXITCODE -ne 0) { throw "okj-vocalsep failed" }
+        if ((Get-Item out.f32).Length -ne (Get-Item test.f32).Length) { throw "output length mismatch" }
+        output/tools/okj-vocalsep.exe --model output/models/UVR_MDXNET_KARA_2.onnx --nfft 5120 --dimf 2048 --in test.f32 --out out2.f32
+        output/tools/yt-dlp.exe --version
+        output/tools/deno.exe --version
+
+    - name: Create installer
+      shell: cmd
+      run: |
+        curl.exe -sSfL -o innosetup.exe https://files.jrsoftware.org/is/6/innosetup-6.4.3.exe
+        innosetup.exe /verysilent /suppressmsgboxes /norestart /sp-
+        copy cd\openkj64.iss inst.iss
+        mkdir installer
+        "%programfiles(x86)%\Inno Setup 6\iscc.exe" inst.iss /Oinstaller\
+        move installer\OpenKJ.exe installer\OpenKJ-2.0.8-youtube-64bit-setup.exe
+
+    - name: Upload installer
+      uses: actions/upload-artifact@v4
+      with:
+        name: OpenKJ-2.0.8-youtube-64bit-setup
+        path: installer/OpenKJ-2.0.8-youtube-64bit-setup.exe
+        compression-level: 0
