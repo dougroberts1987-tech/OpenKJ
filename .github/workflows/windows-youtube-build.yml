@@ -126,14 +126,18 @@ jobs:
     - name: Assemble output folder
       shell: pwsh
       run: |
+        trap { Write-Output "::error::Assemble failed at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"; exit 1 }
         New-Item -ItemType Directory -Force output | Out-Null
+        Get-ChildItem build -Filter *.exe | ForEach-Object { Write-Output "built: $($_.Name)" }
         Copy-Item build/openkj.exe output/OpenKJ.exe
         windeployqt --release --compiler-runtime output/OpenKJ.exe
+        if ($LASTEXITCODE -ne 0) { Write-Output "::error::windeployqt exit $LASTEXITCODE"; exit 1 }
         Copy-Item -Recurse -Force gstreamer-dist/1.0/mingw_x86_64/* output/
         Copy-Item -Force gstreamer-dist/1.0/mingw_x86_64/bin/*.dll output/
         Copy-Item LICENSE output/LICENSE.txt
         Copy-Item extras/unzip.exe, extras/*.ttf output/
-        7z e -y extras/ssl-x86_64-1.1.1.zip -ooutput
+        7z e -y extras/ssl-x86_64-1.1.1.zip -ooutput | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Output "::error::7z exit $LASTEXITCODE"; exit 1 }
         # YouTube + AI vocal removal add-on
         New-Item -ItemType Directory -Force output/tools, output/models | Out-Null
         Copy-Item addon/tools/* output/tools/
@@ -142,6 +146,7 @@ jobs:
         Copy-Item ort/runtimes/win-x64/native/onnxruntime.dll output/tools/
         Copy-Item dml/bin/x64-win/DirectML.dll output/tools/
         Get-ChildItem output/tools, output/models
+        exit 0
 
     - name: Smoke test AI vocal separator
       shell: pwsh
