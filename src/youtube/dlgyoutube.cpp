@@ -51,7 +51,7 @@ std::shared_ptr<spdlog::logger> logger() {
 }
 
 const char *kVideoFormat =
-        "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b";
+        "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba/b[height<=480]/b";
 
 } // namespace
 
