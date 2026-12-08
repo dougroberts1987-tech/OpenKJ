@@ -140,6 +140,16 @@ jobs:
         if ($LASTEXITCODE -ne 0) { Write-Output "::error::windeployqt exit $LASTEXITCODE"; exit 1 }
         Copy-Item -Recurse -Force gstreamer-dist/1.0/mingw_x86_64/* output/
         Copy-Item -Force gstreamer-dist/1.0/mingw_x86_64/bin/*.dll output/
+        # Slim down: drop GStreamer developer files (headers, static/import libs, docs)
+        $before = (Get-ChildItem output -Recurse -File | Measure-Object Length -Sum).Sum
+        foreach ($d in @('include','lib/pkgconfig','lib/cmake','lib/glib-2.0/include','lib/gstreamer-1.0/include',
+                         'lib/gstreamer-1.0/pkgconfig','share/aclocal','share/gtk-doc','share/doc','share/man',
+                         'share/gir-1.0','share/vala','share/gettext','share/locale')) {
+          if (Test-Path "output/$d") { Remove-Item -Recurse -Force "output/$d" }
+        }
+        Get-ChildItem output/lib -Recurse -File -Include *.a,*.la,*.lib,*.dll.a,*.def | Remove-Item -Force
+        $after = (Get-ChildItem output -Recurse -File | Measure-Object Length -Sum).Sum
+        Write-Output ("::notice::Output folder trimmed from {0:N0} MB to {1:N0} MB" -f ($before/1MB), ($after/1MB))
         Copy-Item LICENSE output/LICENSE.txt
         Copy-Item extras/unzip.exe, extras/*.ttf output/
         7z e -y extras/ssl-x86_64-1.1.1.zip -ooutput | Out-Null
@@ -175,6 +185,7 @@ jobs:
         mkdir installer
         "%programfiles(x86)%\Inno Setup 6\iscc.exe" inst.iss /Oinstaller\
         move installer\OpenKJ.exe installer\OpenKJ-2.0.8-youtube-64bit-setup.exe
+        for %%F in (installer\OpenKJ-2.0.8-youtube-64bit-setup.exe) do echo ::notice::Installer size %%~zF bytes
 
     - name: Upload installer
       uses: actions/upload-artifact@v4

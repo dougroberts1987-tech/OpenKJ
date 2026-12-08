@@ -4423,7 +4423,7 @@ void MainWindow::setupYouTubeAndVocals() {
     auto *btnYouTube = new QPushButton(tr("YouTube"), this);
     btnYouTube->setFocusPolicy(Qt::NoFocus);
     btnYouTube->setToolTip(tr("Song not in your library? Find it on YouTube (Ctrl+Y)"));
-    ui->horizontalLayout_9->addWidget(btnYouTube);
+    ui->horizontalLayout_9->insertWidget(ui->horizontalLayout_9->indexOf(ui->pushButton) + 1, btnYouTube);
     connect(btnYouTube, &QPushButton::clicked, this, &MainWindow::showYouTubeDialog);
 
     // Vocals selector beside the Key / Tempo controls
