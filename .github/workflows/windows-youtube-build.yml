@@ -91,7 +91,7 @@ jobs:
         version: '5.15.2'
         arch: win64_msvc2019_64
         modules: 'qtnetworkauth'
-        archives: 'qtbase qtsvg'
+        archives: 'qtbase qtsvg qttools qttranslations'
 
     - name: Set up Visual Studio shell
       uses: egor-tensin/vs-shell@v2
