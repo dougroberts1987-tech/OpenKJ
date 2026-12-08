@@ -4414,6 +4414,12 @@ void MainWindow::showAddSingerDialog() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::setupYouTubeAndVocals() {
+    // Song Shop is not used in this build
+    ui->pushButtonShop->hide();
+    ui->actionSong_Shop->setVisible(false);
+    // Songbook Generator is not used in this build
+    ui->actionSongbook_Generator->setVisible(false);
+
     // Karaoke menu entry + button beside the library search box
     auto *actYouTube = new QAction(tr("Add song from YouTube…"), this);
     actYouTube->setShortcut(QKeySequence("Ctrl+Y"));

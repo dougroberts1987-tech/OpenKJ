@@ -20,7 +20,7 @@ SongShop::SongShop(QObject *parent) : QObject(parent) {
 }
 
 void SongShop::updateCache() {
-    // return;
+    return; // Song Shop disabled in the YouTube mod
     m_logger->info("{} Requesting songs from db.openkj.org", m_loggingPrefix);
     QJsonObject mainObject;
     mainObject.insert("command", "getsongs");
